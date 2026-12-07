@@ -1,0 +1,12 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/BlueContacts.Api/BlueContacts.Api.csproj" />
+    <Project Path="src/BlueContacts.Application/BlueContacts.Application.csproj" />
+    <Project Path="src/BlueContacts.Domain/BlueContacts.Domain.csproj" />
+    <Project Path="src/BlueContacts.Infrastructure/BlueContacts.Infrastructure.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/BlueContacts.IntegrationTests/BlueContacts.IntegrationTests.csproj" />
+    <Project Path="tests/BlueContacts.UnitTests/BlueContacts.UnitTests.csproj" />
+  </Folder>
+</Solution>
