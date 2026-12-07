@@ -1,0 +1,51 @@
+using BlueContacts.Application.Auth;
+using BlueContacts.Application.Common;
+using BlueContacts.Infrastructure.Identity;
+using Microsoft.AspNetCore.Identity;
+
+namespace BlueContacts.Infrastructure.Auth;
+
+public sealed class IdentityAuthService(UserManager<ApplicationUser> userManager, ITokenService tokenService) : IAuthService
+{
+    public async Task<AuthResponse> RegisterAsync(RegisterCommand command, CancellationToken cancellationToken)
+    {
+        var email = command.Email.Trim();
+        var user = new ApplicationUser { Id = Guid.NewGuid(), Email = email, UserName = email, LockoutEnabled = true };
+        var result = await userManager.CreateAsync(user, command.Password);
+        if (!result.Succeeded)
+        {
+            if (result.Errors.Any(error => error.Code.Contains("Duplicate", StringComparison.OrdinalIgnoreCase)))
+            {
+                throw new ConflictException("An account with this email already exists.");
+            }
+
+            throw new OperationFailedException("Unable to register the account.");
+        }
+
+        return tokenService.Create(user);
+    }
+
+    public async Task<AuthResponse> LoginAsync(LoginCommand command, CancellationToken cancellationToken)
+    {
+        var user = await userManager.FindByEmailAsync(command.Email.Trim());
+        if (user is null || await userManager.IsLockedOutAsync(user))
+        {
+            throw new InvalidCredentialsException();
+        }
+
+        if (!await userManager.CheckPasswordAsync(user, command.Password))
+        {
+            await userManager.AccessFailedAsync(user);
+            throw new InvalidCredentialsException();
+        }
+
+        await userManager.ResetAccessFailedCountAsync(user);
+        return tokenService.Create(user);
+    }
+
+    public async Task<AuthUserDto?> GetUserAsync(Guid userId, CancellationToken cancellationToken)
+    {
+        var user = await userManager.FindByIdAsync(userId.ToString());
+        return user is null ? null : new AuthUserDto(user.Id, user.Email ?? string.Empty);
+    }
+}

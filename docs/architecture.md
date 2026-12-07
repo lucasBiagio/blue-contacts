@@ -4,19 +4,18 @@
 
 - **Domain** contains business concepts and must not depend on other solution projects.
 - **Application** contains use-case contracts and depends on Domain.
-- **Infrastructure** owns EF Core, Npgsql, and external implementations; it may depend on Application and Domain.
+- **Infrastructure** owns EF Core, Npgsql, ASP.NET Core Identity, JWT token generation, migrations and external implementations; it may depend on Application and Domain.
 - **API** is the composition root and depends on Application and Infrastructure.
 
-The API currently exposes foundation endpoints only: liveness, PostgreSQL readiness, and development OpenAPI. Contacts, DTO mappings, repositories, CQRS handlers, and user isolation are planned decisions, not implemented behavior.
+The API exposes liveness/readiness, development OpenAPI, `POST /api/auth/register`, `POST /api/auth/login`, `GET /api/auth/me`, and JWT-protected `/api/contacts` CRUD. Contact queries and mutations are owner-scoped in database queries; cross-owner access is deliberately indistinguishable from a missing contact.
 
-## Planned direction
+## Implemented decisions
 
-- CQRS may be implemented without requiring MediatR.
-- Contact repositories will remain domain-specific.
-- Entity-to-DTO mapping will be explicit.
-- ASP.NET Core Identity with JWT will secure a future iteration and isolate contacts per user.
-- RabbitMQ is conditional on a stable core and is out of scope for this foundation.
+- Commands and queries are separate application contracts; domain-specific repository interfaces avoid a generic repository layer.
+- `Contact` normalizes e-mail and Brazilian telephone input in the domain. PostgreSQL enforces uniqueness for `(OwnerId, NormalizedEmail)`.
+- Identity uses `Guid` keys. JWTs use a configured issuer, audience and HMAC signing key; invalid credentials return the same generic 401 response.
+- EF migrations are generated through the local `dotnet-ef` tool manifest. Do not use `EnsureCreated`.
 
 ## Test strategy
 
-Unit tests will cover domain and application behavior as it appears. Integration tests exercise HTTP contracts and will evolve to use PostgreSQL Testcontainers for data-changing behavior.
+Unit tests cover domain and validation/application behavior. Integration tests run WebApplicationFactory against a disposable PostgreSQL Testcontainers database, apply migrations, and exercise authentication, authorization, contact CRUD, uniqueness, search/favorite query handling and owner isolation.

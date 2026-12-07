@@ -1,6 +1,6 @@
 # Blue Contacts
 
-Technical-challenge foundation for a contacts application. This checkpoint establishes a reproducible local runtime, layered ASP.NET Core API, Vue application shell, PostgreSQL Compose service, and automated foundation checks. Contact CRUD, authentication, RabbitMQ, and deployment automation are intentionally out of scope.
+Technical challenge implementation for a contacts application. The API provides Identity-backed registration, JWT authentication, and owner-isolated contact management; frontend functionality remains unchanged.
 
 ## Stack
 
@@ -48,11 +48,16 @@ dotnet build BlueContacts.slnx --no-restore
 dotnet test BlueContacts.slnx --no-build
 ```
 
-Set the API connection string in the process environment before starting the API. It is intentionally not committed:
+Set the API connection string in the process environment before EF Core design-time commands, migrations, or starting the API. It is intentionally not committed:
 
 ```bash
 export ConnectionStrings__Postgres='Host=127.0.0.1;Port=5432;Database=<database>;Username=<user>;Password=<password>'
+export Jwt__Issuer='blue-contacts'
+export Jwt__Audience='blue-contacts-client'
+export Jwt__SigningKey='<at-least-32-random-bytes>'
 export ASPNETCORE_ENVIRONMENT=Development
+dotnet tool restore
+dotnet tool run dotnet-ef database update --project src/BlueContacts.Infrastructure --startup-project src/BlueContacts.Api
 dotnet run --project src/BlueContacts.Api --urls http://localhost:5000
 ```
 
