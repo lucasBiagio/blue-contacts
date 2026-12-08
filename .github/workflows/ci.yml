@@ -1,0 +1,337 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+      - feature/cp06-ci
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: Backend
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      # v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+
+      # v5
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          global-json-file: backend/global.json
+
+      - name: Verify pinned .NET SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          expected_sdk="$(python3 -c 'import json; print(json.load(open("backend/global.json"))["sdk"]["version"])')"
+          actual_sdk="$(dotnet --version)"
+          test "$actual_sdk" = "$expected_sdk"
+
+      - name: Restore backend dependencies
+        working-directory: backend
+        run: dotnet restore BlueContacts.slnx
+
+      - name: Build backend in Release
+        working-directory: backend
+        run: dotnet build BlueContacts.slnx --configuration Release --no-restore
+
+      - name: Verify Docker is available for Testcontainers
+        run: docker info
+
+      - name: Run unit tests with TRX and coverage
+        working-directory: backend
+        run: >-
+          dotnet test tests/BlueContacts.UnitTests/BlueContacts.UnitTests.csproj
+          --configuration Release --no-build
+          --logger "trx;LogFileName=unit.trx"
+          --results-directory "$RUNNER_TEMP/test-results/unit"
+          --collect:"XPlat Code Coverage"
+
+      - name: Run integration tests with real PostgreSQL Testcontainers
+        working-directory: backend
+        run: >-
+          dotnet test tests/BlueContacts.IntegrationTests/BlueContacts.IntegrationTests.csproj
+          --configuration Release --no-build
+          --logger "trx;LogFileName=integration.trx"
+          --results-directory "$RUNNER_TEMP/test-results/integration"
+          --collect:"XPlat Code Coverage"
+
+      - name: Verify backend test totals
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os
+          import xml.etree.ElementTree as ET
+
+          root_dir = os.environ["RUNNER_TEMP"]
+          for suite in ("unit", "integration"):
+              path = os.path.join(root_dir, "test-results", suite, f"{suite}.trx")
+              counters = ET.parse(path).find(".//{*}Counters")
+              if counters is None:
+                  raise SystemExit(f"Missing Counters element in {path}")
+              total = int(counters.attrib["total"])
+              passed = int(counters.attrib["passed"])
+              failed = int(counters.attrib["failed"])
+              if total != passed or failed != 0:
+                  raise SystemExit(
+                      f"{suite}: expected every discovered test to pass; got total={total}, passed={passed}, failed={failed}"
+                  )
+              print(f"{suite}: total={total}, passed={passed}, failed={failed}")
+          PY
+
+      # v4
+      - name: Upload backend test results and coverage
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: backend-test-results-and-coverage
+          path: ${{ runner.temp }}/test-results
+          if-no-files-found: warn
+          retention-days: 14
+
+  frontend:
+    name: Frontend
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      # v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+
+      # v5
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Verify Node.js 22
+        shell: bash
+        run: node --version | grep -Eq '^v22\.'
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: Check frontend formatting
+        working-directory: frontend
+        run: npm run format:check
+
+      - name: Lint frontend
+        working-directory: frontend
+        run: npm run lint
+
+      - name: Type-check frontend
+        working-directory: frontend
+        run: npm run type-check
+
+      - name: Run frontend unit tests
+        working-directory: frontend
+        run: npm run test:unit -- --reporter=json --outputFile="$RUNNER_TEMP/frontend-test-results.json"
+
+      - name: Verify frontend test totals
+        shell: bash
+        run: |
+          set -euo pipefail
+          node - <<'NODE'
+          const fs = require("fs")
+          const path = `${process.env.RUNNER_TEMP}/frontend-test-results.json`
+          const results = JSON.parse(fs.readFileSync(path, "utf8"))
+          if (results.numTotalTests !== results.numPassedTests) {
+            throw new Error(`Expected every discovered test to pass; received ${JSON.stringify(results)}`)
+          }
+          console.log(`tests=${results.numPassedTests}/${results.numTotalTests}; files=${results.testResults.length}`)
+          NODE
+
+      - name: Build frontend
+        working-directory: frontend
+        run: npm run build
+
+      - name: Record dependency audits
+        working-directory: frontend
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/npm-audit"
+          set +e
+          npm audit --json > "$RUNNER_TEMP/npm-audit/all-dependencies.json"
+          all_dependencies_status=$?
+          set -e
+          printf '%s\n' "$all_dependencies_status" > "$RUNNER_TEMP/npm-audit/all-dependencies.exit-code"
+          set +e
+          npm audit --omit=dev --json > "$RUNNER_TEMP/npm-audit/production-only.json"
+          production_status=$?
+          set -e
+          printf '%s\n' "$production_status" > "$RUNNER_TEMP/npm-audit/production-only.exit-code"
+          exit "$production_status"
+
+      # v4
+      - name: Upload frontend test and audit artifacts
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: frontend-test-results-and-audits
+          path: |
+            ${{ runner.temp }}/frontend-test-results.json
+            ${{ runner.temp }}/npm-audit
+          if-no-files-found: warn
+          retention-days: 14
+
+  docker:
+    name: Docker smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      # v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+
+      - name: Generate isolated ephemeral Compose credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          env_file="$RUNNER_TEMP/cp06-compose.env"
+          postgres_password="$(openssl rand -hex 24)"
+          jwt_signing_key="$(openssl rand -base64 48 | tr -d '\n')"
+          connection_string="Host=postgres;Port=5432;Database=blue_contacts_cp05;Username=blue_contacts_cp05_app;Password=$postgres_password"
+          printf '::add-mask::%s\n' "$postgres_password"
+          printf '::add-mask::%s\n' "$jwt_signing_key"
+          printf '::add-mask::%s\n' "$connection_string"
+          cat > "$env_file" <<EOF
+          CP05_POSTGRES_DB=blue_contacts_cp05
+          CP05_POSTGRES_USER=blue_contacts_cp05_app
+          CP05_POSTGRES_PASSWORD=$postgres_password
+          ConnectionStrings__Postgres=$connection_string
+          CP05_JWT_ISSUER=blue-contacts-cp05-ci
+          CP05_JWT_AUDIENCE=blue-contacts-cp05-ci-client
+          CP05_JWT_SIGNING_KEY=$jwt_signing_key
+          EOF
+          printf 'CP06_ENV_FILE=%s\n' "$env_file" >> "$GITHUB_ENV"
+          printf 'CP06_COMPOSE_PROJECT=blue-contacts-ci-%s-%s\n' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_ENV"
+
+      - name: Validate Docker Compose configuration
+        shell: bash
+        run: >-
+          docker compose --project-name "$CP06_COMPOSE_PROJECT"
+          --env-file "$CP06_ENV_FILE" -f docker-compose.cp05.yml config --quiet
+
+      - name: Build backend and frontend images
+        shell: bash
+        run: >-
+          docker compose --project-name "$CP06_COMPOSE_PROJECT"
+          --env-file "$CP06_ENV_FILE" -f docker-compose.cp05.yml build migrations frontend
+
+      - name: Start isolated Docker stack
+        shell: bash
+        run: >-
+          docker compose --project-name "$CP06_COMPOSE_PROJECT"
+          --env-file "$CP06_ENV_FILE" -f docker-compose.cp05.yml up --detach
+
+      - name: Wait for migrations and service readiness
+        shell: bash
+        run: |
+          set -euo pipefail
+          compose() {
+            docker compose --project-name "$CP06_COMPOSE_PROJECT" --env-file "$CP06_ENV_FILE" -f docker-compose.cp05.yml "$@"
+          }
+          wait_for_migrations() {
+            local deadline=$((SECONDS + 180)) container state exit_code
+            while [ "$SECONDS" -lt "$deadline" ]; do
+              container="$(compose ps --all --quiet migrations)"
+              if [ -n "$container" ]; then
+                state="$(docker inspect --format '{{.State.Status}}' "$container")"
+                if [ "$state" = exited ]; then
+                  exit_code="$(docker inspect --format '{{.State.ExitCode}}' "$container")"
+                  test "$exit_code" = 0
+                  return
+                fi
+              fi
+              sleep 2
+            done
+            echo 'Timed out waiting for migrations.' >&2
+            return 1
+          }
+          wait_for_health() {
+            local service="$1" deadline=$((SECONDS + 180)) container health
+            while [ "$SECONDS" -lt "$deadline" ]; do
+              container="$(compose ps --quiet "$service")"
+              if [ -n "$container" ]; then
+                health="$(docker inspect --format '{{if .State.Health}}{{.State.Health.Status}}{{else}}{{.State.Status}}{{end}}' "$container")"
+                if [ "$health" = healthy ]; then
+                  return
+                fi
+              fi
+              sleep 2
+            done
+            echo "Timed out waiting for $service health." >&2
+            return 1
+          }
+          wait_for_migrations
+          wait_for_health postgres
+          wait_for_health api
+          wait_for_health frontend
+
+      - name: Run Nginx HTTP and Swagger smoke checks
+        shell: bash
+        run: |
+          set -euo pipefail
+          work_dir="$RUNNER_TEMP/http-smoke"
+          mkdir -p "$work_dir"
+          request() {
+            local name="$1" path="$2" expected_status="$3" content_type_regex="$4" content_regex="$5"
+            local headers="$work_dir/$name.headers" body="$work_dir/$name.body" status
+            status="$(curl --silent --show-error --location --max-time 10 --output "$body" --dump-header "$headers" --write-out '%{http_code}' "http://127.0.0.1:8080$path")"
+            test "$status" = "$expected_status"
+            if [ -n "$content_type_regex" ]; then
+              grep --ignore-case --extended-regexp "^content-type:.*$content_type_regex" "$headers" >/dev/null
+            fi
+            if [ -n "$content_regex" ]; then
+              grep --extended-regexp "$content_regex" "$body" >/dev/null
+            fi
+          }
+          request root / 200 'text/html' '<div id="app">'
+          request login /login 200 'text/html' '<div id="app">'
+          request contacts /contacts 200 'text/html' '<div id="app">'
+          request health /health 200 '' ''
+          request readiness /health/ready 200 '' ''
+          request contacts_unauthorized /api/contacts 401 '' ''
+          request swagger_ui /swagger/index.html 200 'text/html' 'SwaggerUIBundle'
+          request openapi /swagger/v1/swagger.json 200 'application/json' '"openapi"'
+          request swagger_css /swagger/swagger-ui.css 200 'text/css' '\.swagger-ui'
+          request swagger_bundle /swagger/swagger-ui-bundle.js 200 '(application|text)/javascript' 'SwaggerUIBundle'
+          request swagger_preset /swagger/swagger-ui-standalone-preset.js 200 '(application|text)/javascript' 'SwaggerUIStandalonePreset'
+          request swagger_index_css /swagger/index.css 200 'text/css' 'html'
+          request swagger_index_js /swagger/index.js 200 '(application|text)/javascript' 'SwaggerUIBundle'
+
+      - name: Capture safe Docker diagnostics on failure
+        if: failure()
+        shell: bash
+        run: >-
+          docker compose --project-name "$CP06_COMPOSE_PROJECT"
+          --env-file "$CP06_ENV_FILE" -f docker-compose.cp05.yml ps --all
+
+      - name: Tear down isolated CI Docker resources
+        if: always()
+        shell: bash
+        run: |
+          set +e
+          if [ -n "${CP06_ENV_FILE:-}" ] && [ -f "$CP06_ENV_FILE" ]; then
+            docker compose --project-name "$CP06_COMPOSE_PROJECT" --env-file "$CP06_ENV_FILE" -f docker-compose.cp05.yml down --volumes --remove-orphans
+            rm -f -- "$CP06_ENV_FILE"
+          fi
+          exit 0

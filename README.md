@@ -170,6 +170,18 @@ npm run build
 npm audit --omit=dev --json
 ```
 
+## Continuous Integration
+
+[![CI](https://github.com/lucasBiagio/blue-contacts/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/lucasBiagio/blue-contacts/actions/workflows/ci.yml)
+
+The GitHub Actions workflow in `.github/workflows/ci.yml` runs on pushes to `main` and `feature/cp06-ci`, pull requests targeting `main`, and manual dispatches. It uses read-only repository permissions, cancels obsolete runs for the same workflow/ref pair, and has separate backend, frontend, and Docker smoke jobs.
+
+- **Backend:** installs the SDK pinned in `backend/global.json`, restores and builds in Release, then runs the unit and PostgreSQL Testcontainers integration suites separately. Each suite emits a distinct TRX result and Coverlet `XPlat Code Coverage` output. The workflow uploads these outputs even when a test gate fails. The CP06-A publication baseline reconciled 22 unit tests and 14 integration tests; future changes are required to pass every discovered test rather than preserve those historical counts.
+- **Frontend:** uses Node.js 22 and `npm ci`, then runs formatting, lint, type-check, the Vitest suite, and the production build. The CP06-A publication baseline reconciled 31 tests in 9 files; future changes are required to pass every discovered test rather than preserve that historical count. It records full and production-only `npm audit` JSON outputs separately; the production-only audit is a gate, while the full report exposes development-dependency findings without converting accepted development-only findings into an artificial release failure.
+- **Docker smoke:** generates a private, per-run Compose environment file in the GitHub runner temporary directory. It validates the approved CP05 Compose file, builds the backend and frontend images, starts the isolated disposable runner stack, waits for PostgreSQL/migrations/API/frontend readiness, and smoke-tests the SPA, health endpoints, authorization boundary, OpenAPI document, and Swagger UI assets through Nginx. The teardown runs only on the disposable GitHub runner and removes its ephemeral volume.
+
+The workflow never requires personal secrets, connects to an external database, deploys, or publishes container images. Its local validation does not prove a remote GitHub Actions run; a real workflow execution remains required after the workflow is published.
+
 ## Local URLs
 
 | Service | URL |
