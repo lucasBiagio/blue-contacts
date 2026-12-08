@@ -39,6 +39,8 @@ public sealed class ContactListQueryValidator : AbstractValidator<ContactListQue
         RuleFor(query => query.Search).MaximumLength(100);
         RuleFor(query => query.Page).GreaterThanOrEqualTo(1);
         RuleFor(query => query.PageSize).InclusiveBetween(1, 100);
+        RuleFor(query => query).Must(query => (long)(query.Page - 1) * query.PageSize <= int.MaxValue)
+            .WithMessage("page and pageSize exceed the supported pagination range.");
         RuleFor(query => query.SortBy).Must(value => SortFields.Contains(value, StringComparer.OrdinalIgnoreCase))
             .WithMessage("sortBy must be one of: name, email, phone, createdAt, updatedAt.");
         RuleFor(query => query.SortDirection).Must(value => string.Equals(value, "asc", StringComparison.OrdinalIgnoreCase)

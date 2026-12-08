@@ -9,6 +9,10 @@
 
 The API exposes liveness/readiness, development OpenAPI, `POST /api/auth/register`, `POST /api/auth/login`, `GET /api/auth/me`, and JWT-protected `/api/contacts` CRUD. Contact queries and mutations are owner-scoped in database queries; cross-owner access is deliberately indistinguishable from a missing contact.
 
+## Simplified CQRS
+
+The application uses a simplified CQRS approach without MediatR. Commands represent state-changing intent (`RegisterCommand`, `LoginCommand`, `CreateContactCommand`, `UpdateContactCommand`, `SetFavoriteContactCommand`, and `DeleteContactCommand`); queries represent read intent (`ContactQuery` and authenticated-user lookup). Controllers validate and route each contract to the shared application service, which owns the use-case rules and delegates persistence to narrow repository interfaces. This preserves separate request models and read/write semantics without adding an in-process mediator or duplicating service logic.
+
 ## Implemented decisions
 
 - Commands and queries are separate application contracts; domain-specific repository interfaces avoid a generic repository layer.

@@ -2,13 +2,15 @@ using BlueContacts.Application.Auth;
 using BlueContacts.Application.Common;
 using BlueContacts.Infrastructure.Identity;
 using Microsoft.AspNetCore.Identity;
+using Microsoft.Extensions.Options;
 
 namespace BlueContacts.Infrastructure.Auth;
 
-public sealed class IdentityAuthService(UserManager<ApplicationUser> userManager, ITokenService tokenService) : IAuthService
+public sealed class IdentityAuthService(UserManager<ApplicationUser> userManager, ITokenService tokenService, IOptions<JwtOptions> jwtOptions) : IAuthService
 {
     public async Task<AuthResponse> RegisterAsync(RegisterCommand command, CancellationToken cancellationToken)
     {
+        JwtTokenService.ValidateConfiguration(jwtOptions.Value);
         var email = command.Email.Trim();
         var user = new ApplicationUser { Id = Guid.NewGuid(), Email = email, UserName = email, LockoutEnabled = true };
         var result = await userManager.CreateAsync(user, command.Password);

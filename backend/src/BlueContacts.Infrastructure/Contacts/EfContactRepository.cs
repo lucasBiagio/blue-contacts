@@ -20,15 +20,17 @@ public sealed class EfContactRepository(BlueContactsDbContext dbContext) : ICont
             var search = query.Search.Trim();
             var normalizedSearch = search.ToUpperInvariant();
             var phoneSearch = new string(search.Where(char.IsDigit).ToArray());
+            var likePattern = $"%{EscapeLikePattern(search)}%";
             contacts = contacts.Where(contact =>
-                EF.Functions.ILike(contact.Name, $"%{search}%") ||
-                EF.Functions.ILike(contact.Email, $"%{search}%") ||
+                EF.Functions.ILike(contact.Name, likePattern, "\\") ||
+                EF.Functions.ILike(contact.Email, likePattern, "\\") ||
                 (phoneSearch.Length > 0 && contact.Phone.Contains(phoneSearch)));
         }
 
         contacts = ApplyOrdering(contacts, query);
         var totalCount = await contacts.CountAsync(cancellationToken);
-        var items = await contacts.Skip((query.Page - 1) * query.PageSize).Take(query.PageSize).ToListAsync(cancellationToken);
+        var offset = checked((int)((long)(query.Page - 1) * query.PageSize));
+        var items = await contacts.Skip(offset).Take(query.PageSize).ToListAsync(cancellationToken);
         return new ContactPage(items, totalCount);
     }
 
@@ -61,6 +63,11 @@ public sealed class EfContactRepository(BlueContactsDbContext dbContext) : ICont
             throw PersistenceExceptionMapper.Map(exception);
         }
     }
+
+    private static string EscapeLikePattern(string value) => value
+        .Replace("\\", "\\\\", StringComparison.Ordinal)
+        .Replace("%", "\\%", StringComparison.Ordinal)
+        .Replace("_", "\\_", StringComparison.Ordinal);
 
     private static IQueryable<BlueContacts.Domain.Contacts.Contact> ApplyOrdering(
         IQueryable<BlueContacts.Domain.Contacts.Contact> contacts,

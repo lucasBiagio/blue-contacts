@@ -67,10 +67,15 @@ From `frontend/`:
 
 ```bash
 npm ci
+export VITE_API_BASE_URL='http://localhost:5000'
 npm run dev
 ```
 
-The development server binds to `http://127.0.0.1:5173`.
+`VITE_API_BASE_URL` is the only frontend API configuration. It must contain no secret: Vite exposes `VITE_*` values to the browser. The client stores the JWT only in `sessionStorage` for the MVP, clears it on logout and authenticated HTTP 401 responses, and restores a session only after verifying `GET /api/auth/me`. This carries the residual XSS risk inherent to JavaScript-readable token storage; production hardening should use a reviewed session strategy and XSS defenses.
+
+The frontend provides registration/login, protected routes, server-side contact searching/paging/sorting, contact creation/editing/deletion, favorites, and owner-isolated API consumption. The API remains authoritative for ownership; the browser never sends an `OwnerId`.
+
+The UI stack is pinned to the MIT-licensed PrimeVue 4.5.5, PrimeIcons 7.0.0, and `@primeuix/themes` 2.0.3 releases. Review PrimeVue and PrimeUI licensing before adopting any future major version.
 
 ## Tests and checks
 

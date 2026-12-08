@@ -1,5 +1,6 @@
 using System.Globalization;
 using BlueContacts.Api.Errors;
+using BlueContacts.Api.OpenApi;
 using BlueContacts.Application.DependencyInjection;
 using BlueContacts.Infrastructure.DependencyInjection;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
@@ -32,6 +33,7 @@ builder.Services.AddSwaggerGen(options =>
         BearerFormat = "JWT",
         Description = "Enter a valid Bearer JWT token."
     });
+    options.DocumentFilter<BearerSecurityDocumentFilter>();
 });
 builder.Services.AddCors(options => options.AddPolicy("LocalDevelopment", policy => policy
     .WithOrigins("http://localhost:5173", "http://127.0.0.1:5173")

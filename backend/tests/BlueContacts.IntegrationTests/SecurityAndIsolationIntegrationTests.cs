@@ -1,8 +1,11 @@
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.Extensions.Configuration;
 using System.IdentityModel.Tokens.Jwt;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Security.Claims;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Microsoft.IdentityModel.Tokens;
@@ -14,7 +17,6 @@ public sealed class SecurityAndIsolationIntegrationTests : IClassFixture<TestApi
 {
     private const string Issuer = "bluecontacts-integration";
     private const string Audience = "bluecontacts-integration-client";
-    private const string SigningKey = "integration-test-signing-key-with-at-least-32-bytes";
     private readonly TestApiFactory _factory;
 
     public SecurityAndIsolationIntegrationTests(TestApiFactory factory) => _factory = factory;
@@ -85,8 +87,8 @@ public sealed class SecurityAndIsolationIntegrationTests : IClassFixture<TestApi
     public async Task JwtRejectsMalformedExpiredAndWronglySignedTokens()
     {
         using var client = _factory.CreateClient();
-        var expired = CreateToken(DateTime.UtcNow.AddHours(-2), DateTime.UtcNow.AddHours(-1), SigningKey);
-        var wrongSignature = CreateToken(DateTime.UtcNow.AddMinutes(-1), DateTime.UtcNow.AddHours(1), "different-test-signing-key-with-at-least-32-bytes");
+        var expired = CreateToken(DateTime.UtcNow.AddHours(-2), DateTime.UtcNow.AddHours(-1), _factory.SigningKey);
+        var wrongSignature = CreateToken(DateTime.UtcNow.AddMinutes(-1), DateTime.UtcNow.AddHours(1), CreateTestSigningKey());
 
         var malformed = await GetContactsWithTokenAsync(client, "not-a-jwt");
         var expiredResponse = await GetContactsWithTokenAsync(client, expired);
@@ -114,6 +116,80 @@ public sealed class SecurityAndIsolationIntegrationTests : IClassFixture<TestApi
         Assert.Equal("19999999999", body.GetProperty("phone").GetString());
     }
 
+    [Fact]
+    public async Task DomainValidationFailuresAndUnsafePaginationReturnBadRequest()
+    {
+        using var client = _factory.CreateClient();
+        await AuthorizeAsync(client, $"validation-{Guid.NewGuid():N}@example.test");
+
+        var domainOnlyInvalid = await client.PostAsJsonAsync("/api/contacts", new { name = "Valid name", email = "valid@domain", phone = "(19) 99999-9999" });
+        var oversizedOffset = await client.GetAsync("/api/contacts?page=2147483647&pageSize=100&sortBy=name&sortDirection=asc");
+
+        Assert.Equal(HttpStatusCode.BadRequest, domainOnlyInvalid.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, oversizedOffset.StatusCode);
+    }
+
+    [Fact]
+    public async Task SearchTreatsLikeWildcardsAsLiteralCharacters()
+    {
+        using var client = _factory.CreateClient();
+        await AuthorizeAsync(client, $"search-{Guid.NewGuid():N}@example.test");
+        await client.PostAsJsonAsync("/api/contacts", Contact("Ana", "ana@example.test"));
+        await client.PostAsJsonAsync("/api/contacts", Contact("Bruno", "bruno@example.test"));
+
+        var response = await client.GetFromJsonAsync<JsonElement>("/api/contacts?search=%25&page=1&pageSize=10&sortBy=name&sortDirection=asc");
+
+        Assert.Equal(0, response.GetProperty("totalCount").GetInt32());
+    }
+
+    [Fact]
+    public async Task InvalidJwtConfigurationPreventsRegistrationBeforeUserPersistence()
+    {
+        var email = $"invalid-jwt-{Guid.NewGuid():N}@example.test";
+        using var invalidJwtFactory = _factory.WithWebHostBuilder(builder =>
+            builder.ConfigureAppConfiguration((_, configuration) => configuration.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Jwt:SigningKey"] = "short"
+            })));
+        using var invalidJwtClient = invalidJwtFactory.CreateClient();
+        using var normalClient = _factory.CreateClient();
+
+        var invalidConfigurationResponse = await invalidJwtClient.PostAsJsonAsync("/api/auth/register", new { email, password = "Password123" });
+        var loginAfterFailure = await normalClient.PostAsJsonAsync("/api/auth/login", new { email, password = "Password123" });
+
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, invalidConfigurationResponse.StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, loginAfterFailure.StatusCode);
+    }
+
+    [Fact]
+    public async Task RegistrationDuplicateIsAConflictWithoutExposingIdentityInternals()
+    {
+        using var client = _factory.CreateClient();
+        var email = $"duplicate-{Guid.NewGuid():N}@example.test";
+        await AuthorizeAsync(client, email);
+
+        var duplicate = await client.PostAsJsonAsync("/api/auth/register", new { email, password = "Password123" });
+        var problem = await duplicate.Content.ReadFromJsonAsync<JsonElement>();
+
+        Assert.Equal(HttpStatusCode.Conflict, duplicate.StatusCode);
+        Assert.Equal("Conflict.", problem.GetProperty("title").GetString());
+        Assert.Equal("An account with this email already exists.", problem.GetProperty("detail").GetString());
+    }
+
+    [Fact]
+    public async Task SwaggerMarksProtectedContactOperationsWithBearerSecurity()
+    {
+        using var client = _factory.CreateClient();
+        var document = await client.GetFromJsonAsync<JsonElement>("/swagger/v1/swagger.json");
+
+        var getContacts = document.GetProperty("paths").GetProperty("/api/contacts").GetProperty("get");
+        var login = document.GetProperty("paths").GetProperty("/api/auth/login").GetProperty("post");
+
+        Assert.True(getContacts.TryGetProperty("security", out var security));
+        Assert.Contains("Bearer", security.ToString(), StringComparison.Ordinal);
+        Assert.False(login.TryGetProperty("security", out _));
+    }
+
     private static object Contact(string name, string email) => new { name, email, phone = "(19) 99999-9999" };
 
     private static async Task<JsonElement> ReadJsonAsync(HttpResponseMessage response)
@@ -136,6 +212,8 @@ public sealed class SecurityAndIsolationIntegrationTests : IClassFixture<TestApi
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         return await client.SendAsync(request);
     }
+
+    private static string CreateTestSigningKey() => Convert.ToBase64String(RandomNumberGenerator.GetBytes(48));
 
     private static string CreateToken(DateTime notBeforeUtc, DateTime expiresAtUtc, string signingKey)
     {

@@ -1,12 +1,12 @@
+<script setup lang="ts">
+import { onMounted } from 'vue'
+import { useAuthStore } from '@/stores/auth'
+const auth = useAuthStore()
+onMounted(() => void auth.restore())
+</script>
 <template>
-  <main class="application-shell">
-    <header class="application-header">
-      <span class="brand-mark" aria-hidden="true"
-        ><i class="pi pi-address-book"
-      /></span>
-      <span class="brand-name">Blue Contacts</span>
-    </header>
-
-    <RouterView />
-  </main>
+  <RouterView v-if="auth.ready" />
+  <div v-else class="boot">
+    <i class="pi pi-spin pi-spinner" /> Carregando Blue Contacts…
+  </div>
 </template>

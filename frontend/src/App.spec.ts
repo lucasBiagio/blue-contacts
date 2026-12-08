@@ -1,31 +1,63 @@
 import { mount } from '@vue/test-utils'
-import { createPinia } from 'pinia'
-import PrimeVue from 'primevue/config'
-import Aura from '@primeuix/themes/aura'
-import { afterEach, describe, expect, it } from 'vitest'
-import App from './App.vue'
-import router from './router'
+import { createPinia, setActivePinia } from 'pinia'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import LoginView from './views/LoginView.vue'
+import { useAuthStore } from './stores/auth'
 
-afterEach(async () => {
-  await router.replace('/')
-})
+const { replace } = vi.hoisted(() => ({ replace: vi.fn() }))
 
-describe('App', () => {
-  it('renders the Blue Contacts foundation home page', async () => {
-    await router.push('/')
-    await router.isReady()
+vi.mock('vue-router', () => ({
+  useRoute: () => ({ query: {} }),
+  useRouter: () => ({ replace }),
+}))
 
-    const wrapper = mount(App, {
+vi.mock('./services/http', () => ({
+  http: { post: vi.fn(), get: vi.fn() },
+  problemMessage: () => 'E-mail ou senha incorretos.',
+  setUnauthorizedHandler: vi.fn(),
+}))
+
+const InputTextStub = {
+  props: ['modelValue'],
+  emits: ['update:modelValue'],
+  template:
+    '<input :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)" />',
+}
+
+const PasswordStub = {
+  props: ['modelValue'],
+  emits: ['update:modelValue'],
+  template:
+    '<input type="password" :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)" />',
+}
+
+describe('LoginView', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    vi.clearAllMocks()
+  })
+
+  it('sends valid credentials and restores the authenticated state', async () => {
+    const auth = useAuthStore()
+    const login = vi.spyOn(auth, 'login').mockResolvedValue()
+    const wrapper = mount(LoginView, {
       global: {
-        plugins: [
-          createPinia(),
-          router,
-          [PrimeVue, { theme: { preset: Aura } }],
-        ],
+        stubs: {
+          RouterLink: true,
+          Button: true,
+          InputText: InputTextStub,
+          Password: PasswordStub,
+          Message: true,
+        },
       },
     })
 
-    expect(wrapper.get('h1').text()).toBe('Blue Contacts')
-    expect(wrapper.get('[data-pc-name="card"]')).toBeTruthy()
+    const inputs = wrapper.findAll('input')
+    await inputs[0].setValue('lucas@example.test')
+    await inputs[1].setValue('Abcdefg1')
+    await wrapper.get('form').trigger('submit')
+
+    expect(login).toHaveBeenCalledWith('lucas@example.test', 'Abcdefg1')
+    expect(replace).toHaveBeenCalledWith('/contacts')
   })
 })

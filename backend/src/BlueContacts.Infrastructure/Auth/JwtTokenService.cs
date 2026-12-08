@@ -24,15 +24,20 @@ public interface ITokenService
 
 public sealed class JwtTokenService(IOptions<JwtOptions> options, IClock clock) : ITokenService
 {
-    public AuthResponse Create(ApplicationUser user)
+    internal static void ValidateConfiguration(JwtOptions settings)
     {
-        var settings = options.Value;
         if (string.IsNullOrWhiteSpace(settings.Issuer)
             || string.IsNullOrWhiteSpace(settings.Audience)
             || Encoding.UTF8.GetByteCount(settings.SigningKey) < 32)
         {
             throw new ServiceUnavailableException("JWT configuration is invalid.");
         }
+    }
+
+    public AuthResponse Create(ApplicationUser user)
+    {
+        var settings = options.Value;
+        ValidateConfiguration(settings);
 
         var expiresAtUtc = clock.UtcNow.AddMinutes(60);
         var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(settings.SigningKey));

@@ -1,4 +1,5 @@
 using BlueContacts.Application.Common;
+using BlueContacts.Domain.Contacts;
 using FluentValidation;
 using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.Mvc;
@@ -12,6 +13,7 @@ public sealed partial class ApiExceptionHandler(ILogger<ApiExceptionHandler> log
         var (status, title) = exception switch
         {
             ValidationException => (StatusCodes.Status400BadRequest, "Validation failed."),
+            DomainValidationException => (StatusCodes.Status400BadRequest, "Validation failed."),
             ConflictException => (StatusCodes.Status409Conflict, "Conflict."),
             InvalidCredentialsException => (StatusCodes.Status401Unauthorized, "Invalid credentials."),
             ServiceUnavailableException => (StatusCodes.Status503ServiceUnavailable, "Service unavailable."),

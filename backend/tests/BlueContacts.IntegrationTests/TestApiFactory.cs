@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using System.Security.Cryptography;
 using Testcontainers.PostgreSql;
 
 namespace BlueContacts.IntegrationTests;
@@ -17,6 +18,7 @@ public sealed class TestApiFactory : WebApplicationFactory<Program>, IAsyncLifet
         .Build();
 
     public string ConnectionString => _database.GetConnectionString();
+    public string SigningKey { get; } = Convert.ToBase64String(RandomNumberGenerator.GetBytes(48));
 
     public async Task InitializeAsync()
     {
@@ -38,13 +40,13 @@ public sealed class TestApiFactory : WebApplicationFactory<Program>, IAsyncLifet
         builder.UseSetting("ConnectionStrings:Postgres", _database.GetConnectionString());
         builder.UseSetting("Jwt:Issuer", "bluecontacts-integration");
         builder.UseSetting("Jwt:Audience", "bluecontacts-integration-client");
-        builder.UseSetting("Jwt:SigningKey", "integration-test-signing-key-with-at-least-32-bytes");
+        builder.UseSetting("Jwt:SigningKey", SigningKey);
         builder.ConfigureAppConfiguration((_, configuration) => configuration.AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["ConnectionStrings:Postgres"] = _database.GetConnectionString(),
             ["Jwt:Issuer"] = "bluecontacts-integration",
             ["Jwt:Audience"] = "bluecontacts-integration-client",
-            ["Jwt:SigningKey"] = "integration-test-signing-key-with-at-least-32-bytes"
+            ["Jwt:SigningKey"] = SigningKey
         }));
     }
 }
