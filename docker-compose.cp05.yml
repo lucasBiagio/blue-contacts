@@ -1,0 +1,89 @@
+name: blue-contacts-cp05
+
+services:
+  postgres:
+    image: postgres:17.6-alpine
+    environment:
+      POSTGRES_DB: ${CP05_POSTGRES_DB:?Set CP05_POSTGRES_DB in .env.cp05}
+      POSTGRES_USER: ${CP05_POSTGRES_USER:?Set CP05_POSTGRES_USER in .env.cp05}
+      POSTGRES_PASSWORD: ${CP05_POSTGRES_PASSWORD:?Set CP05_POSTGRES_PASSWORD in .env.cp05}
+    volumes:
+      - blue_contacts_cp05_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+    restart: unless-stopped
+    networks:
+      - internal
+
+  migrations:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    image: blue-contacts-cp05-api:local
+    entrypoint: ["./migrations/efbundle"]
+    command: ["--connection", "${ConnectionStrings__Postgres:?Set ConnectionStrings__Postgres in .env.cp05}"]
+    environment:
+      DOTNET_ENVIRONMENT: Development
+      ConnectionStrings__Postgres: ${ConnectionStrings__Postgres:?Set ConnectionStrings__Postgres in .env.cp05}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+    networks:
+      - internal
+
+  api:
+    image: blue-contacts-cp05-api:local
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      ASPNETCORE_URLS: http://+:8080
+      ConnectionStrings__Postgres: ${ConnectionStrings__Postgres:?Set ConnectionStrings__Postgres in .env.cp05}
+      Jwt__Issuer: ${CP05_JWT_ISSUER:?Set CP05_JWT_ISSUER in .env.cp05}
+      Jwt__Audience: ${CP05_JWT_AUDIENCE:?Set CP05_JWT_AUDIENCE in .env.cp05}
+      Jwt__SigningKey: ${CP05_JWT_SIGNING_KEY:?Set CP05_JWT_SIGNING_KEY in .env.cp05}
+    depends_on:
+      migrations:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD-SHELL", "curl --fail --silent --show-error http://127.0.0.1:8080/health/ready || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 15s
+    restart: unless-stopped
+    networks:
+      - internal
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        VITE_API_BASE_URL: /
+    image: blue-contacts-cp05-frontend:local
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget --spider --quiet http://127.0.0.1:8080/ || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+    restart: unless-stopped
+    networks:
+      - internal
+
+networks:
+  internal:
+    name: blue-contacts-cp05-internal
+
+volumes:
+  blue_contacts_cp05_postgres_data:
+    name: blue-contacts-cp05-postgres-data

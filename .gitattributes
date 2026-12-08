@@ -1,0 +1,3 @@
+# Keep frontend source and configuration files portable across Windows and Linux.
+# Prettier and .editorconfig use LF; Git must materialize the same line ending.
+frontend/** text=auto eol=lf

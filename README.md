@@ -13,9 +13,72 @@ Technical challenge implementation for a contacts application. The API provides 
 
 ## Prerequisites
 
-- .NET SDK 10.0.401 (pinned by `backend/global.json`)
-- Node.js and npm
-- Docker Engine with Docker Compose
+- Docker Engine with Docker Compose for the Docker Quick Start.
+- .NET SDK 10.0.401 (pinned by `backend/global.json`) and Node.js/npm only for manual development and local quality gates.
+
+## Docker Quick Start (isolated CP05 evaluation environment)
+
+The CP05 stack is intentionally isolated from the development PostgreSQL Compose project: it uses the dedicated Compose project name `blue-contacts-cp05`, the named volume `blue-contacts-cp05-postgres-data`, an internal network, and only publishes the frontend on `127.0.0.1:8080`.
+
+1. Create a private environment file from the safe template. Do not reuse development or production credentials, and do not commit the resulting `.env.cp05` file.
+
+   PowerShell:
+
+   ```powershell
+   Copy-Item docker-compose.cp05.env.example .env.cp05
+   $password = -join ((48..57) + (65..70) | Get-Random -Count 32 | ForEach-Object {[char]$_})
+   $jwtKey = [Convert]::ToBase64String((1..48 | ForEach-Object { Get-Random -Maximum 256 }))
+   # Put $password in CP05_POSTGRES_PASSWORD and ConnectionStrings__Postgres.
+   # Put $jwtKey in CP05_JWT_SIGNING_KEY. Keep every value private.
+   ```
+
+   POSIX shell:
+
+   ```bash
+   cp docker-compose.cp05.env.example .env.cp05
+   # Generate values locally, then place them only in .env.cp05:
+   openssl rand -hex 24
+   openssl rand -base64 48
+   ```
+
+   Set `ConnectionStrings__Postgres` to the same database, user, and password specified by the `CP05_POSTGRES_*` variables. The tracked example intentionally contains placeholders, so Compose fails fast until all required values are supplied.
+
+2. Validate, build, and start the isolated stack:
+
+   ```bash
+   docker compose --env-file .env.cp05 -f docker-compose.cp05.yml config --quiet
+   docker compose --env-file .env.cp05 -f docker-compose.cp05.yml up --build -d
+   docker compose --env-file .env.cp05 -f docker-compose.cp05.yml ps
+   ```
+
+   The one-shot `migrations` service applies the existing EF Core migrations before the API can start. It is idempotent and does not use `EnsureCreated`; a migration failure prevents the API and frontend from becoming healthy.
+
+3. Open the local evaluation endpoints:
+
+   | Service | URL |
+   | --- | --- |
+   | Frontend | `http://127.0.0.1:8080` |
+   | Swagger UI | `http://127.0.0.1:8080/swagger/` |
+   | API liveness | `http://127.0.0.1:8080/health` |
+   | API readiness | `http://127.0.0.1:8080/health/ready` |
+
+   Nginx serves the compiled SPA, provides history fallback for browser reloads, and reverse-proxies `/api/`, `/health`, and `/swagger/` to the internal API. The production frontend build uses the relative API base URL `/`; no browser call uses a container-local `localhost` address.
+
+4. Inspect or control only this CP05 stack:
+
+   ```bash
+   docker compose --env-file .env.cp05 -f docker-compose.cp05.yml logs -f
+   docker compose --env-file .env.cp05 -f docker-compose.cp05.yml restart
+   docker compose --env-file .env.cp05 -f docker-compose.cp05.yml down
+   ```
+
+   `down` preserves the CP05 volume and its data. To remove **only** the disposable CP05 database after confirming the project file and Compose project name, run:
+
+   ```bash
+   docker compose --env-file .env.cp05 -f docker-compose.cp05.yml down -v
+   ```
+
+   If port `8080` is occupied, stop the conflicting process or change the published host port deliberately in `docker-compose.cp05.yml`; do not change the internal service ports or point containers at host `localhost`.
 
 ## Local environment
 
@@ -121,7 +184,9 @@ backend/
   tests/                            Unit and integration tests
 frontend/                           Vue/TypeScript application shell
 docs/                               Requirements and architecture notes
-docker-compose.yml                  Local PostgreSQL service
+docker-compose.yml                  Existing local PostgreSQL service
+docker-compose.cp05.yml             Isolated full Docker evaluation stack
+docker-compose.cp05.env.example     Safe template for CP05 local-only secrets
 ```
 
 See `docs/requirements.md` for the challenge scope and `docs/architecture.md` for dependency direction and implemented foundation boundaries.

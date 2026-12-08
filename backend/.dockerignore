@@ -1,0 +1,16 @@
+**/bin/
+**/obj/
+**/TestResults/
+**/*.user
+**/*.suo
+.env
+.env.*
+appsettings.Local.json
+appsettings.*.Local.json
+secrets.json
+.git/
+.gitignore
+Dockerfile
+.dockerignore
+README.md
+tests/
