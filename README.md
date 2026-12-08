@@ -26,11 +26,19 @@ The CP05 stack is intentionally isolated from the development PostgreSQL Compose
 
    ```powershell
    Copy-Item docker-compose.cp05.env.example .env.cp05
-   $password = -join ((48..57) + (65..70) | Get-Random -Count 32 | ForEach-Object {[char]$_})
-   $jwtKey = [Convert]::ToBase64String((1..48 | ForEach-Object { Get-Random -Maximum 256 }))
+   $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+   $passwordBytes = New-Object byte[] 24
+   $jwtBytes = New-Object byte[] 48
+   $rng.GetBytes($passwordBytes)
+   $rng.GetBytes($jwtBytes)
+   $password = ($passwordBytes | ForEach-Object { $_.ToString('x2') }) -join ''
+   $jwtKey = [Convert]::ToBase64String($jwtBytes)
+   $rng.Dispose()
    # Put $password in CP05_POSTGRES_PASSWORD and ConnectionStrings__Postgres.
    # Put $jwtKey in CP05_JWT_SIGNING_KEY. Keep every value private.
    ```
+
+   The PowerShell commands use `RandomNumberGenerator`, work in Windows PowerShell 5.1 and modern PowerShell, and keep the generated values assigned locally instead of printing them. The 24-byte hexadecimal PostgreSQL password avoids connection-string delimiter characters; the JWT key is 48 random bytes encoded as Base64.
 
    POSIX shell:
 
@@ -41,7 +49,7 @@ The CP05 stack is intentionally isolated from the development PostgreSQL Compose
    openssl rand -base64 48
    ```
 
-   Set `ConnectionStrings__Postgres` to the same database, user, and password specified by the `CP05_POSTGRES_*` variables. The tracked example intentionally contains placeholders, so Compose fails fast until all required values are supplied.
+   Fill all three blank credential values in `.env.cp05`: `CP05_POSTGRES_PASSWORD`, `ConnectionStrings__Postgres`, and `CP05_JWT_SIGNING_KEY`. Set `ConnectionStrings__Postgres` to the same database, user, and password specified by the `CP05_POSTGRES_*` variables. The tracked example deliberately leaves those credentials empty; `${VAR:?message}` then makes `docker compose ... config --quiet` fail until each required value is non-empty.
 
 2. Validate, build, and start the isolated stack:
 
@@ -62,7 +70,7 @@ The CP05 stack is intentionally isolated from the development PostgreSQL Compose
    | API liveness | `http://127.0.0.1:8080/health` |
    | API readiness | `http://127.0.0.1:8080/health/ready` |
 
-   Nginx serves the compiled SPA, provides history fallback for browser reloads, and reverse-proxies `/api/`, `/health`, and `/swagger/` to the internal API. The production frontend build uses the relative API base URL `/`; no browser call uses a container-local `localhost` address.
+   Nginx serves the compiled SPA, provides history fallback for browser reloads, and reverse-proxies `/api/`, `/health`, and `/swagger/` to the internal API. The production frontend build uses the relative API base URL `/`; no browser call uses a container-local `localhost` address. If the API service is recreated by itself and receives a different internal IP address, the running Nginx process can retain stale DNS resolution for `api`; restart or recreate the `frontend` service to refresh it. This is an operational recovery note, not a proxy refactor.
 
 4. Inspect or control only this CP05 stack:
 
