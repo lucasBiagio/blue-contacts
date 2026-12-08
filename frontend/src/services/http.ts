@@ -1,4 +1,4 @@
-import axios, { type AxiosError } from 'axios'
+import axios, { type AxiosError, type InternalAxiosRequestConfig } from 'axios'
 import type { ApiProblem } from '@/types/api'
 
 export const http = axios.create({
@@ -7,6 +7,16 @@ export const http = axios.create({
 })
 
 let onUnauthorized: (() => void) | undefined
+const tokenStorageKey = 'blue-contacts.token'
+export const sessionIdStorageKey = 'blue-contacts.session-id'
+type SessionScopedRequestConfig = InternalAxiosRequestConfig & {
+  sessionId?: string
+}
+
+function isPublicAuthRequest(config: InternalAxiosRequestConfig) {
+  return /^\/api\/auth\/(login|register)(?:[/?]|$)/.test(config.url ?? '')
+}
+
 export function setUnauthorizedHandler(handler: () => void) {
   onUnauthorized = handler
 }
@@ -39,16 +49,25 @@ export function problemMessage(
   return 'Não foi possível concluir a operação.'
 }
 http.interceptors.request.use((config) => {
-  const token = sessionStorage.getItem('blue-contacts.token')
-  if (token) config.headers.Authorization = `Bearer ${token}`
+  const token = sessionStorage.getItem(tokenStorageKey)
+  const sessionId = sessionStorage.getItem(sessionIdStorageKey)
+  if (token && sessionId && !isPublicAuthRequest(config)) {
+    const sessionScopedConfig = config as SessionScopedRequestConfig
+    config.headers.Authorization = `Bearer ${token}`
+    sessionScopedConfig.sessionId = sessionId
+  }
   return config
 })
 http.interceptors.response.use(
   (response) => response,
   (error: AxiosError) => {
+    const requestSessionId = (
+      error.config as SessionScopedRequestConfig | undefined
+    )?.sessionId
     if (
       error.response?.status === 401 &&
-      sessionStorage.getItem('blue-contacts.token')
+      requestSessionId &&
+      sessionStorage.getItem(sessionIdStorageKey) === requestSessionId
     )
       onUnauthorized?.()
     return Promise.reject(error)

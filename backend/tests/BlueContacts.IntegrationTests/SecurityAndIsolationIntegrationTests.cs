@@ -1,5 +1,7 @@
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using System.IdentityModel.Tokens.Jwt;
 using System.Net;
 using System.Net.Http.Headers;
@@ -159,6 +161,26 @@ public sealed class SecurityAndIsolationIntegrationTests : IClassFixture<TestApi
 
         Assert.Equal(HttpStatusCode.ServiceUnavailable, invalidConfigurationResponse.StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, loginAfterFailure.StatusCode);
+    }
+
+    [Fact]
+    public async Task IdentityRegistrationValidationFailureIsBadRequestWithoutExposingIdentityDetails()
+    {
+        using var stricterIdentityFactory = _factory.WithWebHostBuilder(builder =>
+            builder.ConfigureServices(services => services.PostConfigure<IdentityOptions>(options =>
+                options.Password.RequireNonAlphanumeric = true)));
+        using var client = stricterIdentityFactory.CreateClient();
+
+        var response = await client.PostAsJsonAsync("/api/auth/register", new
+        {
+            email = $"identity-validation-{Guid.NewGuid():N}@example.test",
+            password = "Password123"
+        });
+        var problem = await response.Content.ReadFromJsonAsync<JsonElement>();
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Equal("Validation failed.", problem.GetProperty("title").GetString());
+        Assert.False(problem.TryGetProperty("detail", out _));
     }
 
     [Fact]

@@ -8,6 +8,7 @@ vi.mock('@/services/http', () => ({
     get: vi.fn(),
     post: vi.fn(),
   },
+  sessionIdStorageKey: 'blue-contacts.session-id',
 }))
 
 const mockedHttp = vi.mocked(http)
@@ -35,12 +36,14 @@ describe('auth store', () => {
     expect(
       JSON.parse(sessionStorage.getItem('blue-contacts.user') ?? '{}'),
     ).toEqual(session.user)
+    expect(sessionStorage.getItem('blue-contacts.session-id')).not.toBeNull()
 
     auth.clearSession()
 
     expect(auth.isAuthenticated).toBe(false)
     expect(sessionStorage.getItem('blue-contacts.token')).toBeNull()
     expect(sessionStorage.getItem('blue-contacts.user')).toBeNull()
+    expect(sessionStorage.getItem('blue-contacts.session-id')).toBeNull()
   })
 
   it('does not restore a stale response after logout', async () => {

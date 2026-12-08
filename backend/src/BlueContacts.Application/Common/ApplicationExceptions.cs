@@ -12,6 +12,8 @@ public sealed class ServiceUnavailableException(string message) : ApplicationExc
 
 public sealed class OperationFailedException(string message) : ApplicationException(message);
 
+public sealed class IdentityValidationException() : ApplicationException("Registration validation failed.");
+
 public interface IClock
 {
     DateTime UtcNow { get; }

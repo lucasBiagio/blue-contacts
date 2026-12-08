@@ -34,6 +34,7 @@ const submitError = ref('')
 const deleting = ref<string | null>(null)
 const compactSearch = ref(false)
 let debounce: number | undefined
+let isInactive = false
 const searchPlaceholder = computed(() =>
   compactSearch.value
     ? 'Buscar contatos...'
@@ -48,6 +49,7 @@ const query = computed<ContactQuery>(() => ({
   favoritesOnly: favoritesOnly.value || undefined,
 }))
 function load() {
+  if (isInactive) return
   void contacts.load(query.value)
 }
 function newContact() {
@@ -69,20 +71,23 @@ async function submit(input: ContactInput) {
     } else {
       await contacts.create(input)
     }
+    if (isInactive) return
     dialogVisible.value = false
     toast.add({ severity: 'success', summary: 'Contato salvo', life: 2500 })
     load()
   } catch (caught) {
-    submitError.value = problemMessage(caught, 'contact')
+    if (!isInactive) submitError.value = problemMessage(caught, 'contact')
   } finally {
-    saving.value = false
+    if (!isInactive) saving.value = false
   }
 }
 async function toggleFavorite(contact: Contact) {
   try {
     await contacts.favorite(contact.id, !contact.isFavorite)
+    if (isInactive) return
     load()
   } catch (caught) {
+    if (isInactive) return
     toast.add({
       severity: 'error',
       summary: problemMessage(caught, 'contact'),
@@ -107,7 +112,7 @@ function requestRemove(contact: Contact) {
     rejectProps: { severity: 'secondary', outlined: true },
     defaultFocus: 'reject',
     accept: () => {
-      if (accepted) return
+      if (accepted || isInactive) return
 
       accepted = true
       void remove(contact)
@@ -117,23 +122,25 @@ function requestRemove(contact: Contact) {
 }
 
 async function remove(contact: Contact) {
-  if (deleting.value) return
+  if (deleting.value || isInactive) return
 
   deleting.value = contact.id
   try {
     await contacts.remove(contact.id)
+    if (isInactive) return
     if ((contacts.page?.items.length ?? 0) === 1 && pageNumber.value > 1)
       pageNumber.value--
     load()
     toast.add({ severity: 'success', summary: 'Contato excluído', life: 2500 })
   } catch (caught) {
+    if (isInactive) return
     toast.add({
       severity: 'error',
       summary: problemMessage(caught, 'contact'),
       life: 3500,
     })
   } finally {
-    deleting.value = null
+    if (!isInactive) deleting.value = null
   }
 }
 function previousPage() {
@@ -147,17 +154,23 @@ function nextPage() {
 }
 
 function logout() {
+  isInactive = true
+  window.clearTimeout(debounce)
+  debounce = undefined
   auth.clearSession()
   contacts.clear()
   void router.replace('/login')
 }
 watch([favoritesOnly, sortBy, sortDirection, pageSize], () => {
+  if (isInactive) return
   pageNumber.value = 1
   load()
 })
 watch(search, () => {
+  if (isInactive) return
   window.clearTimeout(debounce)
   debounce = window.setTimeout(() => {
+    if (isInactive) return
     pageNumber.value = 1
     load()
   }, 350)
@@ -171,9 +184,12 @@ onMounted(() => {
   window.addEventListener('resize', updateSearchPresentation)
   load()
 })
-onBeforeUnmount(() =>
-  window.removeEventListener('resize', updateSearchPresentation),
-)
+onBeforeUnmount(() => {
+  isInactive = true
+  window.clearTimeout(debounce)
+  debounce = undefined
+  window.removeEventListener('resize', updateSearchPresentation)
+})
 </script>
 <template>
   <AppLayout :email="auth.user?.email ?? ''" @logout="logout"

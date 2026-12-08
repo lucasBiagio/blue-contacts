@@ -21,11 +21,26 @@ public sealed class IdentityAuthService(UserManager<ApplicationUser> userManager
                 throw new ConflictException("An account with this email already exists.");
             }
 
+            if (result.Errors.All(IsExpectedValidationFailure))
+            {
+                throw new IdentityValidationException();
+            }
+
             throw new OperationFailedException("Unable to register the account.");
         }
 
         return tokenService.Create(user);
     }
+
+    private static bool IsExpectedValidationFailure(IdentityError error) => error.Code is
+        "InvalidUserName" or
+        "InvalidEmail" or
+        "PasswordTooShort" or
+        "PasswordRequiresNonAlphanumeric" or
+        "PasswordRequiresDigit" or
+        "PasswordRequiresLower" or
+        "PasswordRequiresUpper" or
+        "PasswordRequiresUniqueChars";
 
     public async Task<AuthResponse> LoginAsync(LoginCommand command, CancellationToken cancellationToken)
     {

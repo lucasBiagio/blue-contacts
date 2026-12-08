@@ -1,6 +1,6 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import ContactsView from './ContactsView.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useContactsStore } from '@/stores/contacts'
@@ -31,7 +31,12 @@ const ButtonStub = {
 
 const SelectStub = { template: '<div><slot /></div>' }
 const CheckboxStub = { template: '<input type="checkbox" />' }
-const InputTextStub = { template: '<input />' }
+const InputTextStub = {
+  props: ['modelValue'],
+  emits: ['update:modelValue'],
+  template:
+    '<input :value="modelValue" @input="$emit(\'update:modelValue\', $event.target.value)" />',
+}
 const AppLayoutStub = { template: '<main><slot /></main>' }
 
 const contact = {
@@ -97,6 +102,26 @@ describe('ContactsView deletion confirmation', () => {
     }
     vi.spyOn(contacts, 'load').mockResolvedValue()
     vi.spyOn(contacts, 'remove').mockResolvedValue()
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('does not load contacts when unmounted before a pending search debounce elapses', async () => {
+    vi.useFakeTimers()
+    const wrapper = mountView()
+    await flushPromises()
+    const contacts = useContactsStore()
+    vi.mocked(contacts.load).mockClear()
+
+    await wrapper
+      .get('input[aria-label="Pesquisar por nome, e-mail ou telefone"]')
+      .setValue('Ana')
+    wrapper.unmount()
+    await vi.advanceTimersByTimeAsync(350)
+
+    expect(contacts.load).not.toHaveBeenCalled()
   })
 
   it('uses the singular label when exactly one contact is displayed', async () => {

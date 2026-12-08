@@ -1,16 +1,23 @@
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
-import { http } from '@/services/http'
+import { sessionIdStorageKey, http } from '@/services/http'
 import type { AuthResponse, AuthUser } from '@/types/api'
 
 const tokenKey = 'blue-contacts.token'
 const userKey = 'blue-contacts.user'
+
+function createSessionId() {
+  return globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`
+}
+
 export const useAuthStore = defineStore('auth', () => {
   const token = ref(sessionStorage.getItem(tokenKey) ?? '')
   const user = ref<AuthUser | null>(
     JSON.parse(sessionStorage.getItem(userKey) ?? 'null'),
   )
   const ready = ref(false)
+  if (token.value && !sessionStorage.getItem(sessionIdStorageKey))
+    sessionStorage.setItem(sessionIdStorageKey, createSessionId())
   let sessionGeneration = 0
   const isAuthenticated = computed(() => Boolean(token.value && user.value))
 
@@ -20,6 +27,7 @@ export const useAuthStore = defineStore('auth', () => {
     user.value = response.user
     sessionStorage.setItem(tokenKey, response.accessToken)
     sessionStorage.setItem(userKey, JSON.stringify(response.user))
+    sessionStorage.setItem(sessionIdStorageKey, createSessionId())
   }
 
   function clearSession() {
@@ -28,6 +36,7 @@ export const useAuthStore = defineStore('auth', () => {
     user.value = null
     sessionStorage.removeItem(tokenKey)
     sessionStorage.removeItem(userKey)
+    sessionStorage.removeItem(sessionIdStorageKey)
   }
 
   async function login(email: string, password: string) {
