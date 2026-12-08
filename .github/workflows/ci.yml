@@ -33,19 +33,70 @@ jobs:
           dotnet-version: 10.0.401
           global-json-file: backend/global.json
 
-      - name: Verify pinned .NET SDK
+      - name: Verify .NET SDK policy
         working-directory: backend
         shell: bash
         run: |
           set -euo pipefail
-          expected_sdk="$(python3 -c 'import json; print(json.load(open("global.json"))["sdk"]["version"])')"
           selected_sdk="$(dotnet --version)"
           printf 'sdk_execution_directory=%s\n' "$PWD"
-          printf 'sdk_expected=%s\n' "$expected_sdk"
           printf 'sdk_installed:\n'
           dotnet --list-sdks
-          printf 'sdk_selected=%s\n' "$selected_sdk"
-          test "$selected_sdk" = "$expected_sdk"
+          python3 - "$selected_sdk" <<'PY'
+          import json
+          import re
+          import sys
+
+          with open("global.json", encoding="utf-8") as source:
+              sdk = json.load(source)["sdk"]
+
+          expected_sdk = sdk.get("version")
+          roll_forward = sdk.get("rollForward")
+          allow_prerelease = sdk.get("allowPrerelease")
+          selected_sdk = sys.argv[1]
+
+          print(f"sdk_expected={expected_sdk}")
+          print(f"sdk_roll_forward={roll_forward}")
+          print(f"sdk_allow_prerelease={allow_prerelease}")
+          print(f"sdk_selected={selected_sdk}")
+
+          if roll_forward != "latestPatch":
+              raise SystemExit(
+                  f"Unsupported SDK rollForward policy: {roll_forward!r}; expected 'latestPatch'."
+              )
+          if allow_prerelease is not False:
+              raise SystemExit(
+                  f"Unsupported allowPrerelease policy: {allow_prerelease!r}; expected false."
+              )
+
+          version_pattern = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
+
+          def parse_stable_version(label, value):
+              match = version_pattern.fullmatch(value or "")
+              if match is None:
+                  raise SystemExit(
+                      f"{label} must be a stable numeric major.minor.patch version; got {value!r}."
+                  )
+              return tuple(int(part) for part in match.groups())
+
+          base = parse_stable_version("global.json sdk.version", expected_sdk)
+          selected = parse_stable_version("selected SDK", selected_sdk)
+          base_feature_band = base[2] // 100
+          selected_feature_band = selected[2] // 100
+
+          if selected[:2] != base[:2]:
+              raise SystemExit(
+                  f"Selected SDK {selected_sdk} must match base major.minor {base[0]}.{base[1]}."
+              )
+          if selected_feature_band != base_feature_band:
+              raise SystemExit(
+                  f"Selected SDK {selected_sdk} must match base feature band {base_feature_band}."
+              )
+          if selected < base:
+              raise SystemExit(
+                  f"Selected SDK {selected_sdk} must be greater than or equal to base {expected_sdk}."
+              )
+          PY
 
       - name: Restore backend dependencies
         working-directory: backend
