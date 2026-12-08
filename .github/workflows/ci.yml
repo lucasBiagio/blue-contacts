@@ -30,15 +30,22 @@ jobs:
       # v5
       - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
         with:
+          dotnet-version: 10.0.401
           global-json-file: backend/global.json
 
       - name: Verify pinned .NET SDK
+        working-directory: backend
         shell: bash
         run: |
           set -euo pipefail
-          expected_sdk="$(python3 -c 'import json; print(json.load(open("backend/global.json"))["sdk"]["version"])')"
-          actual_sdk="$(dotnet --version)"
-          test "$actual_sdk" = "$expected_sdk"
+          expected_sdk="$(python3 -c 'import json; print(json.load(open("global.json"))["sdk"]["version"])')"
+          selected_sdk="$(dotnet --version)"
+          printf 'sdk_execution_directory=%s\n' "$PWD"
+          printf 'sdk_expected=%s\n' "$expected_sdk"
+          printf 'sdk_installed:\n'
+          dotnet --list-sdks
+          printf 'sdk_selected=%s\n' "$selected_sdk"
+          test "$selected_sdk" = "$expected_sdk"
 
       - name: Restore backend dependencies
         working-directory: backend
@@ -86,9 +93,9 @@ jobs:
               total = int(counters.attrib["total"])
               passed = int(counters.attrib["passed"])
               failed = int(counters.attrib["failed"])
-              if total != passed or failed != 0:
+              if total <= 0 or total != passed or failed != 0:
                   raise SystemExit(
-                      f"{suite}: expected every discovered test to pass; got total={total}, passed={passed}, failed={failed}"
+                      f"{suite}: expected a positive test total with every test passing; got total={total}, passed={passed}, failed={failed}"
                   )
               print(f"{suite}: total={total}, passed={passed}, failed={failed}")
           PY
@@ -151,10 +158,16 @@ jobs:
           const fs = require("fs")
           const path = `${process.env.RUNNER_TEMP}/frontend-test-results.json`
           const results = JSON.parse(fs.readFileSync(path, "utf8"))
-          if (results.numTotalTests !== results.numPassedTests) {
-            throw new Error(`Expected every discovered test to pass; received ${JSON.stringify(results)}`)
+          const total = results.numTotalTests
+          const passed = results.numPassedTests
+          const failed = results.numFailedTests
+          if (!Number.isInteger(total) || !Number.isInteger(passed) || !Number.isInteger(failed)) {
+            throw new Error(`Invalid frontend test summary: total=${total}; passed=${passed}; failed=${failed}`)
           }
-          console.log(`tests=${results.numPassedTests}/${results.numTotalTests}; files=${results.testResults.length}`)
+          if (total <= 0 || total !== passed || failed !== 0) {
+            throw new Error(`Expected a positive test total with every test passing; total=${total}; passed=${passed}; failed=${failed}`)
+          }
+          console.log(`tests=${passed}/${total}; failed=${failed}; files=${results.testResults.length}`)
           NODE
 
       - name: Build frontend
@@ -293,16 +306,28 @@ jobs:
           work_dir="$RUNNER_TEMP/http-smoke"
           mkdir -p "$work_dir"
           request() {
-            local name="$1" path="$2" expected_status="$3" content_type_regex="$4" content_regex="$5"
-            local headers="$work_dir/$name.headers" body="$work_dir/$name.body" status
-            status="$(curl --silent --show-error --location --max-time 10 --output "$body" --dump-header "$headers" --write-out '%{http_code}' "http://127.0.0.1:8080$path")"
-            test "$status" = "$expected_status"
-            if [ -n "$content_type_regex" ]; then
-              grep --ignore-case --extended-regexp "^content-type:.*$content_type_regex" "$headers" >/dev/null
+            local name="$1" path="$2" expected_status="$3" content_type_regex="$4" content_marker="$5"
+            local headers="$work_dir/$name.headers" body="$work_dir/$name.body" status content_type curl_status=0
+            status="$(curl --silent --show-error --location --max-time 10 --output "$body" --dump-header "$headers" --write-out '%{http_code}' "http://127.0.0.1:8080$path")" || curl_status=$?
+            content_type="$(awk 'BEGIN { IGNORECASE=1 } /^content-type:/ { sub(/\r$/, ""); sub(/^[^:]*:[[:space:]]*/, ""); value=$0 } END { print value }' "$headers" 2>/dev/null || true)"
+            content_type="${content_type:-none}"
+            if [ "$curl_status" -ne 0 ]; then
+              printf 'http_check name=%s path=%s expected_status=%s actual_status=unavailable content_type=%s result=FAIL category=transport\n' "$name" "$path" "$expected_status" "$content_type" >&2
+              return 1
             fi
-            if [ -n "$content_regex" ]; then
-              grep --extended-regexp "$content_regex" "$body" >/dev/null
+            if [ "$status" != "$expected_status" ]; then
+              printf 'http_check name=%s path=%s expected_status=%s actual_status=%s content_type=%s result=FAIL category=status\n' "$name" "$path" "$expected_status" "$status" "$content_type" >&2
+              return 1
             fi
+            if [ -n "$content_type_regex" ] && ! printf '%s\n' "$content_type" | grep --ignore-case --extended-regexp -- "$content_type_regex" >/dev/null; then
+              printf 'http_check name=%s path=%s expected_status=%s actual_status=%s content_type=%s result=FAIL category=content-type\n' "$name" "$path" "$expected_status" "$status" "$content_type" >&2
+              return 1
+            fi
+            if [ -n "$content_marker" ] && ! grep --extended-regexp -- "$content_marker" "$body" >/dev/null; then
+              printf 'http_check name=%s path=%s expected_status=%s actual_status=%s content_type=%s expected_marker=%s result=FAIL category=content\n' "$name" "$path" "$expected_status" "$status" "$content_type" "$content_marker" >&2
+              return 1
+            fi
+            printf 'http_check name=%s path=%s expected_status=%s actual_status=%s content_type=%s result=PASS category=none\n' "$name" "$path" "$expected_status" "$status" "$content_type"
           }
           request root / 200 'text/html' '<div id="app">'
           request login /login 200 'text/html' '<div id="app">'
@@ -310,7 +335,8 @@ jobs:
           request health /health 200 '' ''
           request readiness /health/ready 200 '' ''
           request contacts_unauthorized /api/contacts 401 '' ''
-          request swagger_ui /swagger/index.html 200 'text/html' 'SwaggerUIBundle'
+          request swagger_ui_root /swagger/index.html 200 'text/html' 'id="swagger-ui"'
+          request swagger_ui_bundle_reference /swagger/index.html 200 'text/html' 'swagger-ui-bundle\.js'
           request openapi /swagger/v1/swagger.json 200 'application/json' '"openapi"'
           request swagger_css /swagger/swagger-ui.css 200 'text/css' '\.swagger-ui'
           request swagger_bundle /swagger/swagger-ui-bundle.js 200 '(application|text)/javascript' 'SwaggerUIBundle'
@@ -321,17 +347,38 @@ jobs:
       - name: Capture safe Docker diagnostics on failure
         if: failure()
         shell: bash
-        run: >-
-          docker compose --project-name "$CP06_COMPOSE_PROJECT"
-          --env-file "$CP06_ENV_FILE" -f docker-compose.cp05.yml ps --all
+        run: |
+          set -euo pipefail
+          if [ -n "${CP06_ENV_FILE:-}" ] && [ -f "$CP06_ENV_FILE" ] && [ -n "${CP06_COMPOSE_PROJECT:-}" ]; then
+            docker compose --project-name "$CP06_COMPOSE_PROJECT" --env-file "$CP06_ENV_FILE" -f docker-compose.cp05.yml ps --all
+          else
+            printf '%s\n' 'docker_diagnostics=skipped reason=compose_environment_unavailable'
+          fi
 
       - name: Tear down isolated CI Docker resources
         if: always()
         shell: bash
         run: |
           set +e
+          compose_status=0
+          env_removal_status=0
           if [ -n "${CP06_ENV_FILE:-}" ] && [ -f "$CP06_ENV_FILE" ]; then
-            docker compose --project-name "$CP06_COMPOSE_PROJECT" --env-file "$CP06_ENV_FILE" -f docker-compose.cp05.yml down --volumes --remove-orphans
-            rm -f -- "$CP06_ENV_FILE"
+            if [ -n "${CP06_COMPOSE_PROJECT:-}" ]; then
+              docker compose --project-name "$CP06_COMPOSE_PROJECT" --env-file "$CP06_ENV_FILE" -f docker-compose.cp05.yml down --volumes --remove-orphans
+              compose_status=$?
+              printf 'docker_teardown=compose_down exit_code=%s\n' "$compose_status"
+            else
+              compose_status=1
+              printf '%s\n' 'docker_teardown=compose_down exit_code=1 reason=project_name_unavailable' >&2
+            fi
+          else
+            printf '%s\n' 'docker_teardown=compose_down skipped reason=environment_file_unavailable'
           fi
-          exit 0
+          if [ -n "${CP06_ENV_FILE:-}" ]; then
+            rm -f -- "$CP06_ENV_FILE"
+            env_removal_status=$?
+            printf 'docker_teardown=environment_file_removal exit_code=%s\n' "$env_removal_status"
+          fi
+          if [ "$compose_status" -ne 0 ] || [ "$env_removal_status" -ne 0 ]; then
+            exit 1
+          fi
