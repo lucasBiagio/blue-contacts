@@ -1,6 +1,6 @@
 # Blue Contacts
 
-Technical challenge implementation for a contacts application. The API provides Identity-backed registration, JWT authentication, and owner-isolated contact management; frontend functionality remains unchanged.
+Technical challenge implementation for a contacts application. The delivered application provides Identity-backed registration and JWT authentication, plus owner-isolated contact management through a Vue 3 and PrimeVue frontend. Users can register and sign in, search and paginate contacts, create, edit, delete, and mark contacts as favorites.
 
 ## Stack
 
@@ -49,7 +49,13 @@ The CP05 stack is intentionally isolated from the development PostgreSQL Compose
    openssl rand -base64 48
    ```
 
-   Fill all three blank credential values in `.env.cp05`: `CP05_POSTGRES_PASSWORD`, `ConnectionStrings__Postgres`, and `CP05_JWT_SIGNING_KEY`. Set `ConnectionStrings__Postgres` to the same database, user, and password specified by the `CP05_POSTGRES_*` variables. The tracked example deliberately leaves those credentials empty; `${VAR:?message}` then makes `docker compose ... config --quiet` fail until each required value is non-empty.
+   Fill all three blank credential values in `.env.cp05`: `CP05_POSTGRES_PASSWORD`, `ConnectionStrings__Postgres`, and `CP05_JWT_SIGNING_KEY`. Set `ConnectionStrings__Postgres` to the same database, user, and password specified by the `CP05_POSTGRES_*` variables. For example:
+
+   ```dotenv
+   ConnectionStrings__Postgres=Host=postgres;Port=5432;Database=blue_contacts_cp05;Username=blue_contacts_cp05_app;Password=REPLACE_WITH_GENERATED_PASSWORD
+   ```
+
+   This connection string is illustrative only: `REPLACE_WITH_GENERATED_PASSWORD` is not a valid credential and must be replaced with the cryptographically generated `CP05_POSTGRES_PASSWORD` value. The tracked example deliberately leaves all credentials empty; `${VAR:?message}` then makes `docker compose ... config --quiet` fail until each required value is non-empty.
 
 2. Validate, build, and start the isolated stack:
 
@@ -71,6 +77,8 @@ The CP05 stack is intentionally isolated from the development PostgreSQL Compose
    | API readiness | `http://127.0.0.1:8080/health/ready` |
 
    Nginx serves the compiled SPA, provides history fallback for browser reloads, and reverse-proxies `/api/`, `/health`, and `/swagger/` to the internal API. The production frontend build uses the relative API base URL `/`; no browser call uses a container-local `localhost` address. If the API service is recreated by itself and receives a different internal IP address, the running Nginx process can retain stale DNS resolution for `api`; restart or recreate the `frontend` service to refresh it. This is an operational recovery note, not a proxy refactor.
+
+   Create the first account from the frontend registration screen, then sign in. For protected endpoints in Swagger, use `POST /api/auth/login` to obtain a JWT, select **Authorize**, and enter the returned token in the Bearer JWT authorization field. The API's Swagger security scheme is configured for the `Authorization` header and Bearer JWTs.
 
 4. Inspect or control only this CP05 stack:
 
@@ -147,6 +155,18 @@ npm run dev
 The frontend provides registration/login, protected routes, server-side contact searching/paging/sorting, contact creation/editing/deletion, favorites, and owner-isolated API consumption. The API remains authoritative for ownership; the browser never sends an `OwnerId`.
 
 The UI stack is pinned to the MIT-licensed PrimeVue 4.5.5, PrimeIcons 7.0.0, and `@primeuix/themes` 2.0.3 releases. Review PrimeVue and PrimeUI licensing before adopting any future major version.
+
+## Delivery limitations
+
+- The migration bundle is built for `linux-x64`; the validated architecture is Linux x86-64, including a compatible Docker Desktop environment. Native ARM64 support is not claimed by this delivery.
+- The frontend stores the MVP JWT in `sessionStorage`, with the residual XSS risk described above.
+- RabbitMQ is a requested differentiator and is not implemented in this version. It is not a mandatory requirement or delivery blocker.
+
+## Delivery quality evidence
+
+The delivery baseline reconciles 67 automated tests: 22 backend unit tests, 14 PostgreSQL/Testcontainers integration tests, and 31 frontend tests. Backend product-code coverage was previously measured at **85.44%**; this is a product-code measurement, not an aggregate coverage claim that includes EF migrations or generated artifacts.
+
+GitHub Actions runs three independent jobs: backend, frontend, and Docker smoke. The production-only `npm audit --omit=dev` check is a CI gate; the full audit remains available for review and may report accepted findings in development dependencies. This is not an assertion of absolute vulnerability absence.
 
 ## Tests and checks
 
